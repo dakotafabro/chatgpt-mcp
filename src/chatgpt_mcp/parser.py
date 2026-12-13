@@ -195,6 +195,55 @@ def _extract_messages_from_linear(linear: list[dict[str, Any]]) -> list[Message]
     return messages
 
 
+def _follow_current_branch(data: dict[str, Any]) -> list[Message]:
+    mapping = data.get("mapping", {})
+    node_id = data.get("current_node")
+    chain: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    while node_id and node_id in mapping and node_id not in seen:
+        seen.add(node_id)
+        node = mapping[node_id]
+        chain.append(node)
+        node_id = node.get("parent")
+    chain.reverse()
+    return _extract_messages_from_linear([{"message": n.get("message")} for n in chain])
+
+
+def _conversation_from_data(data: dict[str, Any], url: str) -> Conversation:
+    messages = _follow_current_branch(data) if data.get("current_node") else []
+    if not messages:
+        messages = _extract_messages_from_mapping(data)
+    if not messages:
+        raise ValueError(
+            "Parsed the page but found no messages. The conversation may be empty or the format changed."
+        )
+    return Conversation(
+        title=data.get("title", "Untitled Conversation"),
+        messages=messages,
+        create_time=data.get("create_time"),
+        url=url.strip(),
+    )
+
+
+async def _fetch_backend(client: httpx.AsyncClient, share_id: str, url: str, headers: dict[str, str]) -> Conversation | None:
+    try:
+        resp = await client.get(
+            f"https://chatgpt.com/backend-api/share/{share_id}",
+            headers={**headers, "Accept": "application/json"},
+        )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if not isinstance(data, dict) or "mapping" not in data:
+        return None
+    try:
+        return _conversation_from_data(data, url)
+    except ValueError:
+        return None
+
+
 async def fetch_conversation(url: str) -> Conversation:
     share_id = _extract_share_id(url)
 
@@ -207,6 +256,9 @@ async def fetch_conversation(url: str) -> Conversation:
     }
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
+        backend = await _fetch_backend(client, share_id, url, headers)
+        if backend is not None:
+            return backend
         resp = await client.get(url.strip(), headers=headers)
         resp.raise_for_status()
         html = resp.text

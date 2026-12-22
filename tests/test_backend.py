@@ -32,7 +32,7 @@ PAYLOAD = {
 }
 
 
-def _run(handler):
+def _run(handler, url=SHARE):
     transport = httpx.MockTransport(handler)
     original = httpx.AsyncClient
 
@@ -42,7 +42,7 @@ def _run(handler):
 
     parser.httpx.AsyncClient = client
     try:
-        return asyncio.run(parser.fetch_conversation(SHARE))
+        return asyncio.run(parser.fetch_conversation(url))
     finally:
         parser.httpx.AsyncClient = original
 
@@ -67,5 +67,53 @@ def test_falls_back_to_the_page_when_the_backend_endpoint_fails():
         _run(handler)
     except ValueError as err:
         assert "Could not extract conversation data" in str(err)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+PRIVATE_BODY = "synthetic private conversation text"
+LOGIN_PAGE = "<html><body>Log in to continue</body></html>"
+
+
+def _expect_no_content(handler, url=SHARE):
+    try:
+        _run(handler, url)
+    except ValueError as err:
+        assert PRIVATE_BODY not in str(err)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_backend_auth_failures_return_no_conversation():
+    for status in (401, 403, 404):
+        def handler(request, status=status):
+            if "/backend-api/" in str(request.url):
+                return httpx.Response(status, json={"detail": "Unauthorized"})
+            return httpx.Response(200, text=LOGIN_PAGE)
+
+        _expect_no_content(handler)
+
+
+def test_backend_success_without_a_conversation_is_ignored():
+    def handler(request):
+        if "/backend-api/" in str(request.url):
+            return httpx.Response(200, json={"detail": "Unauthorized"})
+        return httpx.Response(200, text=LOGIN_PAGE)
+
+    _expect_no_content(handler)
+
+
+def test_authenticated_share_links_still_fail_with_a_clear_error():
+    url = "https://chatgpt.com/share/e/6b1eef99-809c-83e8-af83-58b6920256ec"
+
+    def handler(request):
+        if "/backend-api/" in str(request.url):
+            return httpx.Response(401)
+        return httpx.Response(200, text=LOGIN_PAGE)
+
+    try:
+        _run(handler, url)
+    except ValueError as err:
+        assert "require authentication" in str(err)
     else:
         raise AssertionError("expected ValueError")

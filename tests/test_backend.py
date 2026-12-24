@@ -117,3 +117,22 @@ def test_authenticated_share_links_still_fail_with_a_clear_error():
         assert "require authentication" in str(err)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_authenticated_share_links_never_use_the_backend_endpoint():
+    url = "https://chatgpt.com/share/e/6b1eef99-809c-83e8-af83-58b6920256ec"
+    requested = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        if "/backend-api/" in str(request.url):
+            return httpx.Response(200, json=PAYLOAD)
+        return httpx.Response(200, text=LOGIN_PAGE)
+
+    try:
+        _run(handler, url)
+    except ValueError as err:
+        assert "require authentication" in str(err)
+    else:
+        raise AssertionError("expected ValueError")
+    assert not any("/backend-api/" in u for u in requested)

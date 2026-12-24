@@ -256,9 +256,10 @@ async def fetch_conversation(url: str) -> Conversation:
     }
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
-        backend = await _fetch_backend(client, share_id, url, headers)
-        if backend is not None:
-            return backend
+        if "/share/e/" not in url:
+            backend = await _fetch_backend(client, share_id, url, headers)
+            if backend is not None:
+                return backend
         resp = await client.get(url.strip(), headers=headers)
         resp.raise_for_status()
         html = resp.text
